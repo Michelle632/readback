@@ -55,6 +55,15 @@ test('a text file keeps wrapped paragraphs whole and finds chapters', () => {
   const c = fromText('A Book\n\n\nCHAPTER I\n\nIt was a dark\nnight.\n\nIl arriva.\n\nII\n\nTHE ROAD\n\nI went out.\n');
   assert.deepEqual(c.map((x) => [x.title, x.paras, x.front]), [['Before the first chapter', ['A Book'], true], ['CHAPTER I', ['It was a dark night.', 'Il arriva.'], false], ['II. THE ROAD', ['I went out.'], false]]);
 });
+test('part and book can start paragraphs as well as numbered headings', () => {
+  const paras = ['She waited.', 'Part of her still hoped.', 'Book after book fell from the shelf.', 'Part only when ready.', 'She laughed.'];
+  const heads = ['Part One', 'PART II: THE ROAD', 'Book 3', 'Partie I', 'Teil 2', 'Prologue', 'CHAPTER I',
+    'Book the First', 'Book Two', 'Partie Deux', 'Livre Premier', 'Teil Eins', 'Parte Uno', 'Libro Primero', 'BOOK OF SONGS'];
+  const text = ['Chapter 1', ...paras, ...heads.flatMap((h) => [h, 'Then he came.'])].join('\n\n');
+  const chapters = fromText(text);
+  assert.deepEqual(chapters.map((c) => c.title), ['Chapter 1', ...heads]);
+  assert.deepEqual(chapters[0].paras, paras);
+});
 test('a Word file is read, with struck-out text left out', async () => {
   const xml = '<w:document><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Start</w:t></w:r></w:p><w:p w:rsidR="1"><w:r><w:t xml:space="preserve">She said </w:t></w:r><w:del><w:r><w:delText>no</w:delText></w:r></w:del><w:ins><w:r><w:t>yes &amp; left.</w:t></w:r></w:ins></w:p><w:p/></w:body></w:document>';
   const b = await readBook(makeZip([['word/document.xml', xml]]), 'my book.docx');
