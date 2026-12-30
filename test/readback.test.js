@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { deflateRawSync, crc32 } from 'node:zlib';
 import { openZip, makeZip } from '../src/zip.js';
 import { readBook, fromText, toEpub, toText } from '../src/book.js';
@@ -133,6 +134,14 @@ test('translating keeps chapters and uses the word list', async () => {
   const r = await translateBook(src, { engine, from: 'en', to: 'fr' }); assert.deepEqual(r.glossary, [{ from: 'Mary', to: 'Marie' }]); assert.deepEqual(r.book.chapters[0], { title: 'fr:A', paras: ['fr:We saw Mary.', 'fr:Then Mary left.'], front: false }); assert.match(seen.at(-1).b.messages[0].content, /Mary = Marie/);
 });
 test('text from a book cannot run as code in the report', () => { const html = page({ data: { x: '</script><script>alert(1)</script>' } }); assert.ok(!html.includes('</script><script>alert(1)')); assert.equal((html.match(/<\/script>/g) ?? []).length, 2); });
+test('the bundled page script compiles for example and data pages', () => {
+  for (const options of [{ example: { title: 'Example' } }, { data: { title: 'Saved report' } }]) {
+    const html = page(options);
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(script);
+    assert.doesNotThrow(() => new vm.Script(script));
+  }
+});
 test('the page on this computer answers only this computer, by either of its names', () => {
   assert.ok(allowed({ host: '127.0.0.1:8080' }, 8080));
   assert.ok(allowed({ host: 'localhost:8080', origin: 'http://localhost:8080' }, 8080));
