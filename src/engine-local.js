@@ -60,7 +60,7 @@ async function modelFiles(from, to, say) {
   return { model: await read('model'), shortlist: await read('lexicalShortlist'), vocabs: vocab ? [vocab] : [await read('srcVocab'), await read('trgVocab')] };
 }
 
-/** Returns { name, translate(texts, { from, to, onProgress }), close() }. */
+/** Returns { name, translate(texts, { from, to, onProgress, signal }), close() }. */
 export async function localEngine({ say, workers = Math.max(1, Math.min(4, availableParallelism() - 1)) } = {}) {
   const dir = await engineFolder(say);
   const crew = await Promise.all(Array.from({ length: workers }, async () => {
@@ -75,20 +75,25 @@ export async function localEngine({ say, workers = Math.max(1, Math.min(4, avail
   return {
     name: 'Firefox translation models, on this computer',
     rough: true,
-    async translate(texts, { from, to, onProgress }) {
+    async translate(texts, { from, to, onProgress, signal }) {
+      signal?.throwIfAborted();
       const key = `${from}-${to}`;
       const files = crew.some((w) => !w.has.has(key)) && await modelFiles(from, to, say);
+      signal?.throwIfAborted();
       const out = new Array(texts.length); const size = 32; let next = 0; let done = 0;
       await Promise.all(crew.map(async (w) => {
         if (!w.has.has(key)) { await w.call('loadTranslationModel', { from, to }, files); w.has.add(key); }
-        for (let start = next; start < texts.length; start = next) {
+        for (let start = next; start < texts.length && !signal?.aborted; start = next) {
           next += size;
           const part = texts.slice(start, start + size);
           const answers = await w.call('translate', { models: [{ from, to }], texts: part.map((text) => ({ text, html: false })) });
+          if (signal?.aborted) return;
           answers.forEach((r, i) => { out[start + i] = r.target.text.trim(); });
           onProgress?.(done += part.length, texts.length);
         }
       }));
+      // Let every in-flight batch finish before the next request reuses these workers.
+      signal?.throwIfAborted();
       return out;
     },
     async close() { await Promise.all(crew.map((w) => w.thread.terminate())); },

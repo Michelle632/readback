@@ -76,7 +76,9 @@ async function main() {
 
 /** The page on this computer only. Other machines and other websites are refused. */
 async function serve() {
-  let engine; let busy = false;
+  let engine; let active;
+  // The engine outlives the first response. Send model downloads to the current check.
+  const say = (step) => active?.({ step });
   const server = createServer(async (req, res) => {
     const { port } = server.address();
     if (!allowed(req.headers, port)) {
@@ -87,18 +89,24 @@ async function serve() {
     if (req.method === 'GET' && req.url === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page({ served: true, example: JSON.parse(await readFile(new URL('../web/example.json', import.meta.url), 'utf8')) })); return; }
     if (req.method !== 'POST' || req.url !== '/check' || !/^application\/json/.test(req.headers['content-type'] ?? '')) { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'content-type': 'application/x-ndjson' });
-    const tell = (x) => res.write(`${JSON.stringify(x)}\n`);
-    if (busy) { tell({ error: 'Another book is being checked. Wait until it is done.' }); res.end(); return; }
-    busy = true;
+    const tell = (x) => { if (!res.destroyed) res.write(`${JSON.stringify(x)}\n`); };
+    if (active) { tell({ error: 'Another book is being checked. Wait until it is done.' }); res.end(); return; }
+    active = tell;
+    const stop = new AbortController(); const { signal } = stop;
+    res.once('close', () => { if (!res.writableEnded) stop.abort(); });
     try {
       const parts = []; let size = 0; for await (const p of req) { size += p.length; if (size > 150e6) throw new Error('These files are too big.'); parts.push(p); }
       const { source, target, from, to } = JSON.parse(Buffer.concat(parts)); const open = (f) => readBook(new Uint8Array(Buffer.from(f.data, 'base64')), String(f.name));
       for (const l of [from, to]) if (!/^[a-z]{2,3}$/.test(l)) throw new Error('That language is not known.');
       const onProgress = (step, done, all) => tell({ step, done, all });
-      const a = await open(source); engine ??= await localEngine({ say: (t) => tell({ step: t }) });
-      const b = target ? await open(target) : (await translateBook(a, { engine, from, to, onProgress })).book;
-      tell({ result: await review(a, b, { from, to, engine, onProgress }) });
-    } catch (e) { tell({ error: e.message }); } finally { busy = false; res.end(); }
+      const a = await open(source);
+      signal.throwIfAborted();
+      engine ??= await localEngine({ say });
+      const options = { engine, from, to, onProgress, signal };
+      const b = target ? await open(target) : (await translateBook(a, options)).book;
+      tell({ result: await review(a, b, options) });
+    } catch (e) { if (!signal.aborted) tell({ error: e.message }); }
+    finally { active = undefined; if (!res.destroyed) res.end(); }
   });
   server.listen(Number(o.port), '127.0.0.1', () => console.log(`Open http://127.0.0.1:${server.address().port} in your browser. Press Ctrl+C here to stop.`));
 }
