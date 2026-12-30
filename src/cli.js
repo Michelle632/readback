@@ -63,9 +63,12 @@ async function main() {
       await writeFile(join(out, 'translation.epub'), toEpub(target, o.to)); await writeFile(join(out, 'translation.txt'), toText(target));
       if (glossary.length) await writeFile(join(out, 'words.csv'), `${glossary.map((g) => `${g.from},${g.to}`).join('\n')}\n`);
     } else target = await readBook(await readFile(second), second);
-    // The reading back never comes from the model that wrote the translation: it would repair its own slips.
+    // Prefer a separate reader: the model that wrote the translation might repair its own slips.
     let reader = null;
-    try { reader = await local(); } catch (e) { if (!paid) throw e; say(`${e.message} The paid model reads the book back instead.\n`); reader = paid; }
+    try {
+      reader = await local();
+      if (paid) await reader.translate([], { from: o.to, to: o.from });
+    } catch (e) { if (!paid) throw e; say(`${e.message} The paid model reads the book back instead.\n`); reader = paid; }
     const data = await review(source, target, { from: o.from, to: o.to, engine: reader, judge: paid && (o.judge || job === 'translate') ? paid : undefined, glossary: o.words ? glossary : [], store, onProgress: progress });
     await writeFile(join(out, 'report.html'), page({ data }));
     say(''); console.log(`${data.list.length} spots to check in ${data.about.lines} lines. Open ${join(out, 'report.html')}`);
