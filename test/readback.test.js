@@ -114,6 +114,29 @@ test('what a model finds comes first, and a line it gave no answer for is said s
   const r = await review(asBook(b.en), asBook(b.fr), { from: 'en', to: 'fr', engine: fake(), judge });
   assert.deepEqual(r.list.map((s) => r.rows[s.rows[0]].why[0]), ['It says hat, not horse.', 'The AI model gave no answer for this line.']); assert.equal(r.about.judged, 179); assert.equal(r.about.unread, 1);
 });
+test('cancelling a check stops at the current store batch', async () => {
+  const stop = new AbortController(); const sizes = [];
+  const texts = Array.from({ length: 801 }, (_, i) => String(i));
+  const work = async (part) => { sizes.push(part.length); stop.abort(); return part; };
+  await assert.rejects(withStore(texts, new Map(), 't', work, stop.signal), { name: 'AbortError' });
+  assert.deepEqual(sizes, [400]);
+});
+
+test('both translation directions pass on cancellation and skip matching after the last batch', async () => {
+  const b = book(); const source = asBook(b.en); const target = asBook(b.fr);
+  for (const translate of [true, false]) {
+    const stop = new AbortController(); const steps = [];
+    const engine = fake({ translate: async (lines, { signal }) => {
+      assert.equal(signal, stop.signal);
+      stop.abort();
+      return lines;
+    } });
+    const options = { from: 'en', to: 'fr', engine, signal: stop.signal, onProgress: (step) => steps.push(step) };
+    await assert.rejects(translate ? translateBook(source, options) : review(source, target, options), { name: 'AbortError' });
+    assert.ok(!steps.includes('Matching'));
+  }
+});
+
 test('finished lines are not translated twice', async () => { const store = new Map(); let n = 0; const work = async (p) => { n += p.length; return p.map((x) => x.toUpperCase()); }; await withStore(['a', 'b', 'a'], store, 't', work); assert.deepEqual(await withStore(['b', 'c'], store, 't', work), ['B', 'C']); assert.equal(n, 3); });
 
 /** A stand-in for a provider's server. `answer` gets the numbered lines. */

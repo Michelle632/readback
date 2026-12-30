@@ -883,22 +883,29 @@ const flat = (book) => book.flatMap((c) => c.paras.flat());
 const story = (book) => { const c = book.chapters.filter((x) => !x.front); return { ...book, chapters: c.length ? c : book.chapters }; };
 
 /** Runs a translator over texts, using and filling a store so that a stopped job can go on where it was. */
-async function withStore(texts, store, tag, work) {
+async function withStore(texts, store, tag, work, signal) {
   const need = [...new Set(texts.filter((t) => !store.get(`${tag}\n${t}`)))];
   const step = 400;
-  for (let i = 0; i < need.length; i += step) { const part = need.slice(i, i + step); const got = await work(part, i, need.length); part.forEach((t, k) => { if (got[k]) store.set(`${tag}\n${t}`, got[k]); }); await store.save?.(); }
+  for (let i = 0; i < need.length; i += step) {
+    signal?.throwIfAborted();
+    const part = need.slice(i, i + step); const got = await work(part, i, need.length);
+    part.forEach((t, k) => { if (got[k]) store.set(`${tag}\n${t}`, got[k]); });
+    await store.save?.();
+  }
+  signal?.throwIfAborted();
   return texts.map((t) => store.get(`${tag}\n${t}`) ?? '');
 }
 
-async function translateBook(book, { engine, from, to, glossary, style, store = new Map(), onProgress }) {
+async function translateBook(book, { engine, from, to, glossary, style, store = new Map(), onProgress, signal }) {
+  signal?.throwIfAborted();
   const titled = book.chapters.filter((c) => !c.front);
   const paras = [...book.chapters.flatMap((c) => c.paras), ...titled.map((c) => c.title)]; let out;
   if (engine.paragraphs) {
     glossary ??= await engine.words([...namesIn(paras).values()].sort((x, y) => y.times - x.times).slice(0, 150).map((n) => n.word), { from, to });
     const tag = `${engine.name}|${from}|${to}|${style ?? ''}|${JSON.stringify(glossary)}`;
-    out = await withStore(paras, store, tag, (part, at, all) => engine.paragraphs(part, { from, to, glossary, style, onProgress: (n) => onProgress?.('Translating', at + n, all) }));
+    out = await withStore(paras, store, tag, (part, at, all) => engine.paragraphs(part, { from, to, glossary, style, onProgress: (n) => onProgress?.('Translating', at + n, all) }), signal);
   } else {
-    const lines = paras.map(sentences); const got = await withStore(lines.flat(), store, `${engine.name}|${from}|${to}`, (part, at, all) => engine.translate(part, { from, to, onProgress: (n) => onProgress?.('Translating', at + n, all) }));
+    const lines = paras.map(sentences); const got = await withStore(lines.flat(), store, `${engine.name}|${from}|${to}`, (part, at, all) => engine.translate(part, { from, to, signal, onProgress: (n) => onProgress?.('Translating', at + n, all) }), signal);
     let i = 0; out = lines.map((l) => l.map(() => got[i++]).join(' '));
   }
   let i = 0;
@@ -908,10 +915,11 @@ async function translateBook(book, { engine, from, to, glossary, style, store = 
 }
 
 /** Compares two books. engine: reads the translation back. judge: an AI model that also reads each pair. Both may be left out. */
-async function review(source, target, { from, to, engine, judge, glossary = [], store = new Map(), onProgress } = {}) {
+async function review(source, target, { from, to, engine, judge, glossary = [], store = new Map(), onProgress, signal } = {}) {
+  signal?.throwIfAborted();
   const a = split(story(source)); const b = split(story(target)); let back;
   if (engine) {
-    const lines = flat(b); const got = await withStore(lines, store, `${engine.name}|${to}|${from}`, (part, at, all) => engine.translate(part, { from: to, to: from, onProgress: (n) => onProgress?.('Reading back', at + n, all) }));
+    const lines = flat(b); const got = await withStore(lines, store, `${engine.name}|${to}|${from}`, (part, at, all) => engine.translate(part, { from: to, to: from, signal, onProgress: (n) => onProgress?.('Reading back', at + n, all) }), signal);
     let i = 0; back = b.map((c) => ({ paras: c.paras.map((p) => p.map(() => got[i++])) }));
   }
   onProgress?.('Matching', 0, 1);
