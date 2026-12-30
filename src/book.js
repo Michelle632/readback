@@ -10,11 +10,32 @@ const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (all, k) => {
 const tidy = (s) => s.replace(/[\s\u00ad\ufeff]+/g, ' ').replace(/^ | $/g, '');
 const escape = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-const WORD = 'chapter|chapitre|kapitel|cap[ií]tulo|capitolo|book|livre|buch|libro|livro|part|partie|teil|parte|prologue|prologo|prólogo|epilogue|épilogue|epilog|epilogo|epílogo';
-const HEADING = new RegExp(`^(?:${WORD})(?=$|[\\s.:—-]).{0,60}$`, 'iu');
+const WORD = 'chapter|chapitre|kapitel|cap[ií]tulo|capitolo|prologue|prologo|prólogo|epilogue|épilogue|epilog|epilogo|epílogo';
+const DIVISION = 'book|livre|buch|libro|livro|part|partie|teil|parte';
+const HEADING = new RegExp(`^(?:${WORD}|(${DIVISION}))(?=$|[\\s.:—-]).{0,60}$`, 'iu');
 const NUMERAL = /^(?:[IVXLC]{1,8}|\d{1,3})(?:$|[.:](?:\s.{1,60})?$|\s(?=\P{Lu}*\p{Lu})\P{Ll}{2,60}$)/u;
-const isHeading = (p) => p.length <= 80 && (HEADING.test(p) || NUMERAL.test(p)) && !/[,;!?”"»]$/.test(p);
 const isShout = (p) => p.length <= 80 && /\p{Lu}/u.test(p) && p === p.toUpperCase();
+const ROMAN = /^(?=[mdclxvi])m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/i;
+const NUMBER_WORDS = new Set([
+  'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty',
+  'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth',
+  'un une deux trois quatre cinq six sept huit neuf dix premier première second seconde deuxième troisième',
+  'eins zwei drei vier fünf sechs sieben acht neun zehn erste erster zweiter dritter',
+  'uno dos tres cuatro cinco seis siete ocho nueve diez primero primera segundo segunda tercero tercera',
+  'uno due tre quattro cinque sei sette otto nove dieci primo prima secondo seconda terzo terza',
+  'um uma dois duas três quatro cinco seis sete oito nove dez primeiro primeira segundo segunda terceiro terceira',
+].join(' ').split(' '));
+
+function isHeading(p) {
+  if (p.length > 80 || /[,;!?”"»]$/.test(p)) return false;
+  if (NUMERAL.test(p)) return true;
+  const match = HEADING.exec(p);
+  if (!match) return false;
+  // "Part" and "Book" can also start a sentence. Look for a number, as in "Book the First".
+  if (!match[1] || isShout(p)) return true;
+  const [, next, after] = p.toLowerCase().split(/[\s.:—-]+/);
+  return /^\d+$/.test(next) || ROMAN.test(next) || NUMBER_WORDS.has(next === 'the' ? after : next);
+}
 
 /** blocks: [{ text, heading? }] in reading order. */
 function chaptersFrom(blocks) {
