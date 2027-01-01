@@ -9,6 +9,7 @@ import { align, split } from '../src/align.js';
 import { examine, nameTable, namesIn } from '../src/checks.js';
 import { review, translateBook, withStore } from '../src/run.js';
 import { llmEngine } from '../src/engine-llm.js';
+import { patchWorker } from '../src/engine-local.js';
 import { page, allowed } from '../src/page.js';
 
 const bytes = (s) => new TextEncoder().encode(s);
@@ -160,6 +161,12 @@ test('other providers work through the common form, and a bad key is said plainl
   assert.deepEqual(await e.translate(['a'], { from: 'fr', to: 'en' }), ['x']); assert.equal(seen[0].url, 'http://localhost:1/v1/chat/completions');
   await assert.rejects(llmEngine({ key: 'bad', pause: 1, fetcher: server(() => 401) }).translate(['a'], { from: 'fr', to: 'en' }), /key was not accepted/); assert.throws(() => llmEngine({}), /ANTHROPIC_API_KEY/);
 });
+test('the local worker reads the WASM file using a native path', () => {
+  const source = 'const buffer = await readFile(url.pathname);';
+  assert.equal(patchWorker(source), "const buffer = await readFile(require('node:url').fileURLToPath(url));");
+  assert.throws(() => patchWorker('const buffer = await readFile(path);'), /expected file read/);
+});
+
 test('translating keeps chapters and uses the word list', async () => {
   const src = { title: 'T', chapters: [{ title: 'A', paras: ['We saw Mary.', 'Then Mary left.'], front: false }] }; const seen = [];
   const engine = llmEngine({ key: 'k', pause: 1, fetcher: server((l) => claude(l.map((x) => ({ id: x.id, text: x.text === 'Mary' ? 'Marie' : `fr:${x.text}` }))), seen) });
